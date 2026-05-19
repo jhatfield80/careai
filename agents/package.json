@@ -1,0 +1,12 @@
+{
+  "name": "alliancewcs-agents",
+  "version": "1.0.0",
+  "description": "AllianceWCS AI Agents",
+  "main": "intake-agent.js",
+  "scripts": { "intake": "node intake-agent.js", "scheduling": "node scheduling-agent.js", "monday": "node monday-agent.js" },
+  "dependencies": {
+    "@azure/identity": "^4.4.1",
+    "@microsoft/microsoft-graph-client": "^3.0.7",
+    "node-fetch": "^2.7.0"
+  }
+}

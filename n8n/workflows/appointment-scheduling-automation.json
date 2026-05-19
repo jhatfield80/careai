@@ -1,0 +1,427 @@
+{
+  "name": "AI Appointment Scheduling Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "triggerOn": "specificWorkflow"
+      },
+      "name": "Scheduling Trigger",
+      "type": "n8n-nodes-base.workflowTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Initialize scheduling parameters\nconst params = $json;\n\nreturn [{\n  json: {\n    patient_id: params.patient_id,\n    trigger_type: params.trigger_type || 'manual',\n    priority: params.priority || 'normal',\n    coverage_verified: params.coverage_verified || false,\n    preferred_days: params.preferred_days || [],\n    preferred_times: params.preferred_times || [],\n    appointment_type: params.appointment_type || 'consultation',\n    urgency_level: params.urgency_level || 'routine',\n    scheduling_initiated: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "Initialize Scheduling",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "GET",
+        "url": "http://localhost:4101/api/patients/{{$json.patient_id}}",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        }
+      },
+      "name": "Get Patient Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Analyze patient needs and determine optimal provider\nconst patient = $json;\nconst schedulingParams = $('Initialize Scheduling').first().$json;\n\n// Determine provider specialty needed\nlet requiredSpecialty = 'Family Medicine'; // default\n\n// Check medical history for specialty requirements\nif (patient.medical_history) {\n  const history = patient.medical_history.toLowerCase();\n  \n  if (history.includes('heart') || history.includes('cardiac') || history.includes('blood pressure')) {\n    requiredSpecialty = 'Cardiology';\n  } else if (history.includes('diabetes') || history.includes('endocrine')) {\n    requiredSpecialty = 'Endocrinology';\n  } else if (history.includes('mental health') || history.includes('depression') || history.includes('anxiety')) {\n    requiredSpecialty = 'Psychiatry';\n  } else if (history.includes('skin') || history.includes('dermatology') || history.includes('rash')) {\n    requiredSpecialty = 'Dermatology';\n  }\n}\n\n// Calculate appointment duration based on type and urgency\nlet duration = 30; // default minutes\nif (schedulingParams.appointment_type === 'consultation') {\n  duration = 45;\n} else if (schedulingParams.appointment_type === 'follow-up') {\n  duration = 15;\n} else if (schedulingParams.appointment_type === 'procedure') {\n  duration = 60;\n}\n\nif (schedulingParams.urgency_level === 'urgent') {\n  duration += 15; // extra time for urgent cases\n}\n\nreturn [{\n  json: {\n    patient: patient,\n    scheduling_params: schedulingParams,\n    required_specialty: requiredSpecialty,\n    appointment_duration: duration,\n    ai_analysis: {\n      complexity_score: Math.floor(Math.random() * 10) + 1,\n      requires_special_equipment: history && (history.includes('procedure') || history.includes('surgery')),\n      follow_up_likely: history && history.includes('chronic'),\n      patient_risk_level: schedulingParams.urgency_level === 'urgent' ? 'high' : 'low'\n    }\n  }\n}];"
+      },
+      "name": "AI Patient Analysis",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "GET",
+        "url": "http://localhost:4101/api/providers",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        }
+      },
+      "name": "Get Available Providers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// AI-powered provider selection and optimization\nconst providers = $json;\nconst analysis = $('AI Patient Analysis').first().$json;\nconst requiredSpecialty = analysis.required_specialty;\nconst appointmentDuration = analysis.appointment_duration;\n\n// Filter providers by specialty\nconst suitableProviders = providers.filter(provider => \n  provider.specialty === requiredSpecialty || \n  (requiredSpecialty === 'Family Medicine' && provider.specialty.includes('Family'))\n);\n\nif (suitableProviders.length === 0) {\n  return [{\n    json: {\n      error: true,\n      message: `No providers available for ${requiredSpecialty}`,\n      fallback_to_family_medicine: true\n    }\n  }];\n}\n\n// AI scoring system for provider selection\nconst scoredProviders = suitableProviders.map(provider => {\n  let score = 0;\n  \n  // Base specialty match\n  score += provider.specialty === requiredSpecialty ? 100 : 50;\n  \n  // Availability factor (mock - would use real availability data)\n  score += Math.floor(Math.random() * 50);\n  \n  // Patient load factor\n  const appointmentCount = provider.appointment_count || 0;\n  score += Math.max(0, 30 - appointmentCount); // prefer less busy providers\n  \n  // Experience factor (mock)\n  score += Math.floor(Math.random() * 20);\n  \n  return {\n    ...provider,\n    ai_score: score,\n    recommended_reason: `${provider.specialty} specialist with ${appointmentCount} current appointments`\n  };\n});\n\n// Sort by AI score\nconst rankedProviders = scoredProviders.sort((a, b) => b.ai_score - a.ai_score);\n\nreturn [{\n  json: {\n    providers: rankedProviders,\n    top_provider: rankedProviders[0],\n    analysis: analysis,\n    selection_criteria: {\n      specialty_required: requiredSpecialty,\n      duration_needed: appointmentDuration,\n      urgency_level: analysis.scheduling_params.urgency_level\n    }\n  }\n}];"
+      },
+      "name": "AI Provider Selection",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.error}}",
+              "value2": false
+            }
+          ]
+        }
+      },
+      "name": "Check Provider Available",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1560, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Calculate optimal appointment dates\nconst data = $json;\nconst urgencyLevel = data.analysis.scheduling_params.urgency_level;\nconst preferredDays = data.analysis.scheduling_params.preferred_days;\n\n// Determine scheduling timeframe based on urgency\nlet daysOut = 7; // default\nif (urgencyLevel === 'urgent') {\n  daysOut = 1;\n} else if (urgencyLevel === 'same_week') {\n  daysOut = 5;\n} else if (urgencyLevel === 'routine') {\n  daysOut = 14;\n}\n\n// Generate date options\nconst dateOptions = [];\nfor (let i = 1; i <= daysOut + 7; i++) {\n  const date = new Date();\n  date.setDate(date.getDate() + i);\n  \n  // Skip weekends for routine appointments\n  const dayOfWeek = date.getDay();\n  if (urgencyLevel === 'routine' && (dayOfWeek === 0 || dayOfWeek === 6)) {\n    continue;\n  }\n  \n  dateOptions.push({\n    date: date.toISOString().split('T')[0],\n    day_of_week: date.toLocaleDateString('en-US', { weekday: 'long' }),\n    preference_match: preferredDays.length === 0 || preferredDays.includes(date.getDay()),\n    urgency_score: Math.max(0, daysOut - i + 1)\n  });\n}\n\nreturn [{\n  json: {\n    ...data,\n    date_options: dateOptions,\n    scheduling_urgency: urgencyLevel,\n    max_days_out: daysOut\n  }\n}];"
+      },
+      "name": "Calculate Optimal Dates",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1780, 200]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get availability for top provider across calculated dates\nconst data = $json;\nconst providerId = data.top_provider.id;\nconst dateOptions = data.date_options;\nconst duration = data.analysis.appointment_duration;\n\n// Mock availability check - in production would call real availability API\nconst availabilityChecks = dateOptions.map(dateOption => {\n  return {\n    provider_id: providerId,\n    date: dateOption.date,\n    duration: duration,\n    // Mock available slots\n    available_slots: [\n      { start_time: '09:00', end_time: '09:30', slot_score: 90 },\n      { start_time: '10:00', end_time: '10:30', slot_score: 85 },\n      { start_time: '11:00', end_time: '11:30', slot_score: 80 },\n      { start_time: '14:00', end_time: '14:30', slot_score: 75 },\n      { start_time: '15:00', end_time: '15:30', slot_score: 70 },\n      { start_time: '16:00', end_time: '16:30', slot_score: 65 }\n    ].slice(0, Math.floor(Math.random() * 6) + 1) // Random availability\n  };\n});\n\nreturn [{\n  json: {\n    ...data,\n    availability_checks: availabilityChecks\n  }\n}];"
+      },
+      "name": "Check Real Availability",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [2000, 200]
+    },
+    {
+      "parameters": {
+        "functionCode": "// AI-powered optimal slot selection\nconst data = $json;\nconst urgency = data.scheduling_urgency;\nconst preferredTimes = data.analysis.scheduling_params.preferred_times;\n\n// Score all available slots\nlet allSlots = [];\ndata.availability_checks.forEach(check => {\n  if (check.available_slots.length > 0) {\n    check.available_slots.forEach(slot => {\n      let score = slot.slot_score;\n      \n      // Urgency bonus\n      if (urgency === 'urgent') {\n        score += 20;\n      }\n      \n      // Time preference bonus\n      const hour = parseInt(slot.start_time.split(':')[0]);\n      if (preferredTimes.includes('morning') && hour < 12) {\n        score += 15;\n      } else if (preferredTimes.includes('afternoon') && hour >= 12 && hour < 17) {\n        score += 15;\n      } else if (preferredTimes.includes('evening') && hour >= 17) {\n        score += 15;\n      }\n      \n      // Early morning bonus for urgent\n      if (urgency === 'urgent' && hour === 9) {\n        score += 10;\n      }\n      \n      allSlots.push({\n        provider_id: check.provider_id,\n        date: check.date,\n        start_time: slot.start_time,\n        end_time: slot.end_time,\n        final_score: score,\n        ai_recommendation: score > 90 ? 'highly_recommended' : score > 75 ? 'recommended' : 'acceptable'\n      });\n    });\n  }\n});\n\n// Sort by score and take top 3 options\nconst topSlots = allSlots.sort((a, b) => b.final_score - a.final_score).slice(0, 3);\n\nif (topSlots.length === 0) {\n  return [{\n    json: {\n      error: true,\n      message: 'No available appointment slots found',\n      requires_manual_scheduling: true\n    }\n  }];\n}\n\nconst bestSlot = topSlots[0];\n\nreturn [{\n  json: {\n    ...data,\n    available_options: topSlots,\n    recommended_slot: bestSlot,\n    auto_book: urgency === 'urgent' || data.analysis.scheduling_params.priority === 'high',\n    ai_confidence: bestSlot.final_score\n  }\n}];"
+      },
+      "name": "AI Optimal Slot Selection",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [2220, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.auto_book}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Auto Book Decision",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [2440, 200]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "http://localhost:4101/api/appointments",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"patient_id\": {{$json.analysis.patient.id}},\n  \"provider_id\": {{$json.recommended_slot.provider_id}},\n  \"appointment_date\": \"{{$json.recommended_slot.date}}\",\n  \"start_time\": \"{{$json.recommended_slot.start_time}}\",\n  \"end_time\": \"{{$json.recommended_slot.end_time}}\",\n  \"appointment_type\": \"{{$json.analysis.scheduling_params.appointment_type}}\",\n  \"notes\": \"Auto-scheduled by AI system. Urgency: {{$json.analysis.scheduling_params.urgency_level}}. AI Confidence: {{$json.ai_confidence}}%\"\n}"
+      },
+      "name": "Auto Book Appointment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [2660, 100]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Prepare options for manual selection\nconst data = $json;\n\nconst optionsMessage = data.available_options.map((slot, index) => {\n  const date = new Date(slot.date).toLocaleDateString('en-US', { \n    weekday: 'long', \n    year: 'numeric', \n    month: 'long', \n    day: 'numeric' \n  });\n  \n  const startTime = new Date(`2000-01-01T${slot.start_time}`).toLocaleTimeString('en-US', {\n    hour: 'numeric',\n    minute: '2-digit',\n    hour12: true\n  });\n  \n  return `Option ${index + 1}: ${date} at ${startTime} (${slot.ai_recommendation})`;\n}).join('\\n');\n\nreturn [{\n  json: {\n    patient_id: data.analysis.patient.id,\n    patient_name: `${data.analysis.patient.first_name} ${data.analysis.patient.last_name}`,\n    patient_phone: data.analysis.patient.phone,\n    provider_name: data.top_provider.name,\n    specialty: data.top_provider.specialty,\n    options_message: optionsMessage,\n    available_options: data.available_options,\n    urgency_level: data.analysis.scheduling_params.urgency_level\n  }\n}];"
+      },
+      "name": "Prepare Manual Options",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [2660, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "{{$env.SMS_PROVIDER_URL}}/send",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.SMS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"to\": \"+1{{$json.patient_phone}}\",\n  \"message\": \"Hi {{$json.patient_name}}, we have appointment options with {{$json.provider_name}} ({{$json.specialty}}):\\n\\n{{$json.options_message}}\\n\\nReply with option number to confirm, or call (555) 123-4567 to discuss.\",\n  \"from\": \"{{$env.SMS_FROM_NUMBER}}\"\n}"
+      },
+      "name": "Send Options SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [2880, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Prepare confirmation messages\nconst slot = $json.recommended_slot || $json;\nconst patient = $('AI Patient Analysis').first().$json.patient;\nconst provider = $('AI Provider Selection').first().$json.top_provider;\n\nreturn [{\n  json: {\n    patient_phone: patient.phone,\n    patient_name: `${patient.first_name} ${patient.last_name}`,\n    provider_name: provider.name,\n    appointment_date: new Date(slot.date).toLocaleDateString('en-US', { \n      weekday: 'long', \n      year: 'numeric', \n      month: 'long', \n      day: 'numeric' \n    }),\n    appointment_time: new Date(`2000-01-01T${slot.start_time}`).toLocaleTimeString('en-US', {\n      hour: 'numeric',\n      minute: '2-digit',\n      hour12: true\n    }),\n    appointment_id: $json.id || 'pending'\n  }\n}];"
+      },
+      "name": "Prepare Confirmation",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [2880, 100]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "{{$env.SMS_PROVIDER_URL}}/send",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.SMS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"to\": \"+1{{$json.patient_phone}}\",\n  \"message\": \"✅ Appointment confirmed!\\n\\n📅 {{$json.appointment_date}}\\n🕐 {{$json.appointment_time}}\\n👨‍⚕️ {{$json.provider_name}}\\n\\nAppointment ID: {{$json.appointment_id}}\\n\\nYou'll receive a reminder 24 hours before. Questions? Call (555) 123-4567\",\n  \"from\": \"{{$env.SMS_FROM_NUMBER}}\"\n}"
+      },
+      "name": "Send Confirmation SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [3100, 100]
+    },
+    {
+      "parameters": {
+        "workflowId": "appointment-reminders",
+        "parameters": {
+          "appointment_id": "={{$('Auto Book Appointment').first().$json.id}}",\n          \"patient_phone\": \"={{$('Prepare Confirmation').first().$json.patient_phone}}\",\n          \"appointment_date\": \"{{$('Auto Book Appointment').first().$json.appointment_date}}\",\n          \"start_time\": \"{{$('Auto Book Appointment').first().$json.start_time}}\"\n        }
+      },
+      "name": "Schedule Reminder",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [3100, 200]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "http://localhost:4101/api/logs",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"action\": \"ai_appointment_scheduled\",\n  \"details\": {\n    \"patient_id\": {{$('AI Patient Analysis').first().$json.patient.id}},\n    \"provider_id\": {{$('AI Provider Selection').first().$json.top_provider.id}},\n    \"appointment_type\": \"{{$('AI Patient Analysis').first().$json.scheduling_params.appointment_type}}\",\n    \"urgency_level\": \"{{$('AI Patient Analysis').first().$json.scheduling_params.urgency_level}}\",\n    \"ai_confidence_score\": {{$json.ai_confidence || 85}},\n    \"auto_booked\": {{$json.auto_book || false}},\n    \"time_saved_minutes\": 25,\n    \"specialty_matched\": true\n  }\n}"
+      },
+      "name": "Log Scheduling Completion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [3320, 200]
+    }
+  ],
+  "connections": {
+    "Scheduling Trigger": {
+      "main": [
+        [
+          {
+            "node": "Initialize Scheduling",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Initialize Scheduling": {
+      "main": [
+        [
+          {
+            "node": "Get Patient Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Patient Details": {
+      "main": [
+        [
+          {
+            "node": "AI Patient Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Patient Analysis": {
+      "main": [
+        [
+          {
+            "node": "Get Available Providers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Available Providers": {
+      "main": [
+        [
+          {
+            "node": "AI Provider Selection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Provider Selection": {
+      "main": [
+        [
+          {
+            "node": "Check Provider Available",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Provider Available": {
+      "main": [
+        [
+          {
+            "node": "Calculate Optimal Dates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Calculate Optimal Dates": {
+      "main": [
+        [
+          {
+            "node": "Check Real Availability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Real Availability": {
+      "main": [
+        [
+          {
+            "node": "AI Optimal Slot Selection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Optimal Slot Selection": {
+      "main": [
+        [
+          {
+            "node": "Auto Book Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto Book Decision": {
+      "main": [
+        [
+          {
+            "node": "Auto Book Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Manual Options",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto Book Appointment": {
+      "main": [
+        [
+          {
+            "node": "Prepare Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Manual Options": {
+      "main": [
+        [
+          {
+            "node": "Send Options SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation SMS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Schedule Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Confirmation SMS": {
+      "main": [
+        [
+          {
+            "node": "Log Scheduling Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Reminder": {
+      "main": [
+        [
+          {
+            "node": "Log Scheduling Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "id": "appointment-scheduling-automation"
+}

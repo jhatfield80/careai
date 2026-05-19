@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AllianceWCS Session Debug</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .status { padding: 10px; margin: 10px 0; border-radius: 4px; }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+        button { padding: 10px 20px; margin: 5px; }
+        pre { background: #f8f9fa; padding: 10px; border-radius: 4px; overflow: auto; }
+    </style>
+</head>
+<body>
+    <h1>AllianceWCS Session Debug</h1>
+    
+    <div id="status" class="status"></div>
+    
+    <button onclick="testLogin()">Test Login</button>
+    <button onclick="testSession()">Test Session</button>
+    <button onclick="testPerformance()">Test Performance API</button>
+    <button onclick="clearStorage()">Clear Storage</button>
+    <button onclick="checkStorage()">Check Storage</button>
+    
+    <div>
+        <h3>Current Token:</h3>
+        <pre id="token"></pre>
+    </div>
+    
+    <div>
+        <h3>Last Response:</h3>
+        <pre id="response"></pre>
+    </div>
+
+    <script>
+        const API = '/api';
+        
+        function log(message, isError = false) {
+            const status = document.getElementById('status');
+            status.className = `status ${isError ? 'error' : 'success'}`;
+            status.textContent = message;
+            console.log(message);
+        }
+        
+        function updateToken() {
+            const token = localStorage.getItem('token');
+            document.getElementById('token').textContent = token || 'No token stored';
+        }
+        
+        function updateResponse(data) {
+            document.getElementById('response').textContent = JSON.stringify(data, null, 2);
+        }
+        
+        async function testLogin() {
+            try {
+                const response = await fetch(`${API}/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({
+                        email: 'admin@alliancewcs.com',
+                        password: 'Alliance2026!'
+                    })
+                });
+                
+                if (!response.ok) throw new Error(`Login failed: ${response.status}`);
+                
+                const data = await response.json();
+                localStorage.setItem('token', data.token);
+                updateToken();
+                updateResponse(data);
+                log('Login successful!');
+            } catch (error) {
+                log(`Login error: ${error.message}`, true);
+            }
+        }
+        
+        async function testSession() {
+            try {
+                const token = localStorage.getItem('token');
+                if (!token) throw new Error('No token stored');
+                
+                const response = await fetch(`${API}/auth/me`, {
+                    headers: { 
+                        'Authorization': `Bearer ${token}`,
+                        'Content-Type': 'application/json' 
+                    },
+                    credentials: 'include'
+                });
+                
+                if (!response.ok) throw new Error(`Session check failed: ${response.status}`);
+                
+                const data = await response.json();
+                updateResponse(data);
+                log('Session valid!');
+            } catch (error) {
+                log(`Session error: ${error.message}`, true);
+            }
+        }
+        
+        async function testPerformance() {
+            try {
+                const token = localStorage.getItem('token');
+                if (!token) throw new Error('No token stored');
+                
+                const response = await fetch(`${API}/performance/dashboard`, {
+                    headers: { 
+                        'Authorization': `Bearer ${token}`,
+                        'Content-Type': 'application/json' 
+                    },
+                    credentials: 'include'
+                });
+                
+                if (!response.ok) throw new Error(`Performance API failed: ${response.status}`);
+                
+                const data = await response.json();
+                updateResponse(data);
+                log('Performance data loaded!');
+            } catch (error) {
+                log(`Performance API error: ${error.message}`, true);
+            }
+        }
+        
+        function clearStorage() {
+            localStorage.removeItem('token');
+            updateToken();
+            log('Storage cleared');
+        }
+        
+        function checkStorage() {
+            const token = localStorage.getItem('token');
+            updateToken();
+            log(`Token stored: ${token ? 'Yes' : 'No'}`);
+        }
+        
+        // Initialize
+        updateToken();
+        log('Page loaded');
+    </script>
+</body>
+</html>

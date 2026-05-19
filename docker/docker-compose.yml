@@ -1,0 +1,81 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: alliancewcs-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: alliancewcs
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-DEMO_DB_PASSWORD}
+      POSTGRES_DB: alliancewcs
+    volumes:
+      - alliancewcs_pgdata:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    ports:
+      - "5433:5432"
+    networks:
+      - alliancewcs-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alliancewcs"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: alliancewcs-redis
+    restart: unless-stopped
+    volumes:
+      - alliancewcs_redis_data:/data
+    networks:
+      - alliancewcs-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: alliancewcs-n8n
+    restart: unless-stopped
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=n8n
+      - DB_POSTGRESDB_USER=alliancewcs
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:-DEMO_DB_PASSWORD}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-19abd56fc732f6c8f836b853d65e61799470015695d5c1873f39dbafbcf4ca22}
+      - WEBHOOK_URL=https://automation.alliancewcs.com/n8n/
+      - N8N_PATH=/n8n/
+      - N8N_EDITOR_BASE_URL=https://automation.alliancewcs.com/n8n/
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=https
+      - GENERIC_TIMEZONE=America/New_York
+      - EXECUTIONS_MODE=queue
+      - QUEUE_BULL_REDIS_HOST=redis
+      - QUEUE_BULL_REDIS_PORT=6379
+      - QUEUE_HEALTH_CHECK_ACTIVE=true
+    volumes:
+      - alliancewcs_n8n_data:/home/node/.n8n
+    ports:
+      - "5679:5678"
+    networks:
+      - alliancewcs-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  alliancewcs_pgdata:
+  alliancewcs_n8n_data:
+  alliancewcs_redis_data:
+
+networks:
+  alliancewcs-net:
+    driver: bridge

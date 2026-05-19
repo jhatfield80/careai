@@ -1,0 +1,184 @@
+{
+  "name": "Multi-Channel Appointment Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Daily Reminder Check",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "GET",
+        "url": "http://localhost:4101/api/appointments?date={{new Date(Date.now() + 24*60*60*1000).toISOString().split('T')[0]}}",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        }
+      },
+      "name": "Get Tomorrow's Appointments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Filter appointments that need reminders\nconst appointments = $json;\nconst now = new Date();\nconst tomorrow = new Date(now);\ntomorrow.setDate(tomorrow.getDate() + 1);\n\nconst appointmentsNeedingReminders = appointments.filter(apt => {\n  const aptDate = new Date(apt.appointment_date);\n  return (\n    aptDate.toDateString() === tomorrow.toDateString() &&\n    !apt.reminder_sent &&\n    ['scheduled', 'confirmed'].includes(apt.status)\n  );\n});\n\nreturn appointmentsNeedingReminders.map(apt => ({\n  json: {\n    appointment_id: apt.id,\n    patient_id: apt.patient_id,\n    patient_name: apt.patient_name,\n    patient_phone: apt.patient_phone,\n    provider_name: apt.provider_name,\n    appointment_date: apt.appointment_date,\n    start_time: apt.start_time,\n    appointment_type: apt.appointment_type,\n    specialty: apt.specialty\n  }\n}));"
+      },
+      "name": "Filter Reminders Needed",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// AI-powered reminder strategy\nconst appointment = $json;\nconst hour = parseInt(appointment.start_time.split(':')[0]);\nconst isEarlyAppointment = hour <= 10;\nconst isUrgentSpecialty = ['Emergency', 'Cardiology'].includes(appointment.specialty);\n\nlet strategy = {\n  sms: true,\n  email: true,\n  voice: isEarlyAppointment || isUrgentSpecialty\n};\n\nreturn [{\n  json: {\n    ...appointment,\n    reminder_strategy: strategy,\n    is_early: isEarlyAppointment,\n    is_urgent: isUrgentSpecialty\n  }\n}];"
+      },
+      "name": "AI Reminder Strategy",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Format messages\nconst data = $json;\nconst date = new Date(data.appointment_date).toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric'});\nconst time = new Date(`2000-01-01T${data.start_time}`).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', hour12: true});\n\nreturn [{\n  json: {\n    ...data,\n    sms_message: `🏥 Reminder: Tomorrow ${date} at ${time} with ${data.provider_name}. Reply CONFIRM or call (555) 123-4567`,\n    email_subject: `Appointment Tomorrow - ${time}`,\n    email_body: `Dear ${data.patient_name}, your appointment is tomorrow ${date} at ${time} with ${data.provider_name}.`,\n    voice_script: `Hello ${data.patient_name}. Your appointment is tomorrow at ${time} with ${data.provider_name}. Press 1 to confirm.`\n  }\n}];"
+      },
+      "name": "Format Messages",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.reminder_strategy.sms}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Send SMS",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1340, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.reminder_strategy.voice}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Make Call",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1340, 400]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "PUT",
+        "url": "http://localhost:4101/api/appointments/{{$json.appointment_id}}",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\"reminder_sent\": true}"
+      },
+      "name": "Mark Reminder Sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1560, 300]
+    }
+  ],
+  "connections": {
+    "Daily Reminder Check": {
+      "main": [
+        [
+          {
+            "node": "Get Tomorrow's Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Tomorrow's Appointments": {
+      "main": [
+        [
+          {
+            "node": "Filter Reminders Needed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Reminders Needed": {
+      "main": [
+        [
+          {
+            "node": "AI Reminder Strategy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Reminder Strategy": {
+      "main": [
+        [
+          {
+            "node": "Format Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Messages": {
+      "main": [
+        [
+          {
+            "node": "Send SMS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Make Call",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Mark Reminder Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "id": "appointment-reminders-automation"
+}

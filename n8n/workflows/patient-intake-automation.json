@@ -1,0 +1,306 @@
+{
+  "name": "Patient Intake Automation",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Webhook - New Patient Form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "webhookId": "patient-intake"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extract and validate patient data\nconst patientData = $json.body;\n\n// Validate required fields\nconst required = ['firstName', 'lastName', 'phone', 'dob'];\nconst missing = required.filter(field => !patientData[field]);\n\nif (missing.length > 0) {\n  return [{\n    json: {\n      error: true,\n      message: `Missing required fields: ${missing.join(', ')}`,\n      patientData\n    }\n  }];\n}\n\n// Format phone number\npatientData.phone = patientData.phone.replace(/\\D/g, '');\n\n// Validate phone number\nif (patientData.phone.length !== 10) {\n  return [{\n    json: {\n      error: true,\n      message: 'Invalid phone number format',\n      patientData\n    }\n  }];\n}\n\n// Format data for database\nconst formattedData = {\n  first_name: patientData.firstName,\n  last_name: patientData.lastName,\n  email: patientData.email || null,\n  phone: patientData.phone,\n  dob: patientData.dob,\n  address: {\n    street: patientData.address || '',\n    city: patientData.city || '',\n    state: patientData.state || '',\n    zip: patientData.zip || ''\n  },\n  insurance_info: {\n    provider: patientData.insuranceProvider || '',\n    policy_number: patientData.policyNumber || '',\n    group_number: patientData.groupNumber || ''\n  },\n  medical_history: patientData.medicalHistory || '',\n  intake_source: 'online_form',\n  intake_timestamp: new Date().toISOString()\n};\n\nreturn [{\n  json: {\n    error: false,\n    patientData: formattedData,\n    originalData: patientData\n  }\n}];"
+      },
+      "name": "Validate & Format Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.error}}",
+              "value2": false
+            }
+          ]
+        }
+      },
+      "name": "Check Validation",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "http://localhost:4101/api/patients",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={{$json.patientData}}"
+      },
+      "name": "Create Patient Record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Trigger insurance verification workflow\nconst patientId = $json.id;\nconst insuranceInfo = $('Validate & Format Data').first().$json.patientData.insurance_info;\n\nif (insuranceInfo.provider && insuranceInfo.policy_number) {\n  return [{\n    json: {\n      patient_id: patientId,\n      insurance_provider: insuranceInfo.provider,\n      policy_number: insuranceInfo.policy_number,\n      group_number: insuranceInfo.group_number,\n      trigger_verification: true\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    patient_id: patientId,\n    trigger_verification: false,\n    message: 'No insurance information provided'\n  }\n}];"
+      },
+      "name": "Check Insurance Info",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1120, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.trigger_verification}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Has Insurance Info",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1340, 200]
+    },
+    {
+      "parameters": {
+        "workflowId": "insurance-verification",
+        "parameters": {
+          "patient_id": "={{$json.patient_id}}",
+          "insurance_provider": "={{$json.insurance_provider}}",
+          "policy_number": "={{$json.policy_number}}",
+          "group_number": "={{$json.group_number}}"
+        }
+      },
+      "name": "Trigger Insurance Verification",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1560, 100]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Send welcome SMS to patient\nconst patient = $('Create Patient Record').first().$json;\nconst phone = patient.phone;\n\nif (phone) {\n  return [{\n    json: {\n      to: `+1${phone}`,\n      message: `Welcome to Alliance Healthcare! Your patient record has been created. We'll contact you soon to schedule your appointment. Questions? Reply HELP.`,\n      patient_id: patient.id,\n      patient_name: `${patient.first_name} ${patient.last_name}`\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    skip_sms: true,\n    message: 'No phone number available'\n  }\n}];"
+      },
+      "name": "Prepare Welcome SMS",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1340, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.skip_sms}}",
+              "value2": false
+            }
+          ]
+        }
+      },
+      "name": "Check Phone Available",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1560, 400]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "{{$env.SMS_PROVIDER_URL}}/send",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.SMS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"to\": \"{{$json.to}}\",\n  \"message\": \"{{$json.message}}\",\n  \"from\": \"{{$env.SMS_FROM_NUMBER}}\"\n}"
+      },
+      "name": "Send Welcome SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1780, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "http://localhost:4101/api/logs",
+        "options": {
+          "headers": {
+            "authorization": "Bearer {{$env.ALLIANCEWCS_API_TOKEN}}"
+          }
+        },
+        "jsonParameters": true,
+        "bodyParametersJson": "={\n  \"action\": \"patient_intake_completed\",\n  \"details\": {\n    \"patient_id\": \"{{$('Create Patient Record').first().$json.id}}\",\n    \"patient_name\": \"{{$('Create Patient Record').first().$json.first_name}} {{$('Create Patient Record').first().$json.last_name}}\",\n    \"intake_source\": \"online_form\",\n    \"insurance_verification_triggered\": {{$('Has Insurance Info').first().$json.trigger_verification}},\n    \"sms_sent\": {{!$('Check Phone Available').first().$json.skip_sms}},\n    \"automation_time_saved\": \"15 minutes\"\n  }\n}"
+      },
+      "name": "Log Completion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [2000, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"message\": \"Patient intake completed successfully\",\n  \"patient_id\": \"{{$('Create Patient Record').first().$json.id}}\",\n  \"next_steps\": [\n    \"Insurance verification {{ $('Has Insurance Info').first().$json.trigger_verification ? 'initiated' : 'skipped - no insurance info' }}\",\n    \"Welcome SMS {{ !$('Check Phone Available').first().$json.skip_sms ? 'sent' : 'skipped - no phone' }}\",\n    \"Patient record created and available in system\"\n  ]\n}"
+      },
+      "name": "Return Success Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [2220, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": false,\n  \"error\": \"{{$json.message}}\",\n  \"received_data\": {{$json.patientData}}\n}"
+      },
+      "name": "Return Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [900, 400]
+    }
+  ],
+  "connections": {
+    "Webhook - New Patient Form": {
+      "main": [
+        [
+          {
+            "node": "Validate & Format Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Format Data": {
+      "main": [
+        [
+          {
+            "node": "Check Validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Validation": {
+      "main": [
+        [
+          {
+            "node": "Create Patient Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Patient Record": {
+      "main": [
+        [
+          {
+            "node": "Check Insurance Info",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare Welcome SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Insurance Info": {
+      "main": [
+        [
+          {
+            "node": "Has Insurance Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Insurance Info": {
+      "main": [
+        [
+          {
+            "node": "Trigger Insurance Verification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Prepare Welcome SMS": {
+      "main": [
+        [
+          {
+            "node": "Check Phone Available",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Phone Available": {
+      "main": [
+        [
+          {
+            "node": "Send Welcome SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Send Welcome SMS": {
+      "main": [
+        [
+          {
+            "node": "Log Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Completion": {
+      "main": [
+        [
+          {
+            "node": "Return Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "id": "patient-intake-automation"
+}
